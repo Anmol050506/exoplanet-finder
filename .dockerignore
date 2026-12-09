@@ -1,0 +1,17 @@
+.git
+.github
+docs
+backend/.venv
+backend/data_cache
+backend/models/*.joblib
+backend/**/__pycache__
+.pytest_cache
+frontend/node_modules
+frontend/dist
+frontend/tsconfig.tsbuildinfo
+.env
+.env.local
+**/.env
+**/.env.local
+*.pyc
+.DS_Store
