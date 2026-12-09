@@ -120,10 +120,13 @@ export async function refreshNasaCache(retrain = true): Promise<CacheRefreshResp
   return handleJson<CacheRefreshResponse>(res);
 }
 
+const LIGHTCURVE_TIMEOUT_MS = 85_000;
+
 export async function fetchLightCurve(
   target: string,
   period?: number | null,
   mission: LightCurveMission = 'auto',
+  coords?: { ra?: number | null; dec?: number | null },
   signal?: AbortSignal,
 ): Promise<LightCurveResponse> {
   const params = new URLSearchParams({
@@ -133,6 +136,35 @@ export async function fetchLightCurve(
   if (period !== null && period !== undefined && Number.isFinite(period) && period > 0) {
     params.set('period', String(period));
   }
-  const res = await fetch(apiUrl(`/api/lightcurve?${params.toString()}`), { signal });
-  return handleJson<LightCurveResponse>(res);
+  if (
+    coords?.ra !== null &&
+    coords?.ra !== undefined &&
+    Number.isFinite(coords.ra) &&
+    coords?.dec !== null &&
+    coords?.dec !== undefined &&
+    Number.isFinite(coords.dec)
+  ) {
+    params.set('ra', String(coords.ra));
+    params.set('dec', String(coords.dec));
+  }
+
+  const controller = new AbortController();
+  const onExternalAbort = () => controller.abort();
+  signal?.addEventListener('abort', onExternalAbort, { once: true });
+  const timeoutId = window.setTimeout(() => controller.abort(), LIGHTCURVE_TIMEOUT_MS);
+
+  try {
+    const res = await fetch(apiUrl(`/api/lightcurve?${params.toString()}`), {
+      signal: controller.signal,
+    });
+    return handleJson<LightCurveResponse>(res);
+  } catch (err: unknown) {
+    if ((err as Error)?.name === 'AbortError' && !signal?.aborted) {
+      throw new Error('NASA MAST light curve request timed out after 85 seconds.');
+    }
+    throw err;
+  } finally {
+    window.clearTimeout(timeoutId);
+    signal?.removeEventListener('abort', onExternalAbort);
+  }
 }

@@ -7,11 +7,9 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from starlette.concurrency import run_in_threadpool
 
 from app.schemas import LightCurveResponse
-from app.services.lightcurve import get_lightcurve
+from app.services.lightcurve import MAST_TIMEOUT_SECONDS, get_lightcurve
 
 router = APIRouter(prefix="/api", tags=["lightcurve"])
-
-MAST_TIMEOUT_SECONDS = 45.0
 
 
 @router.get("/lightcurve", response_model=LightCurveResponse)
@@ -20,6 +18,8 @@ async def fetch_target_lightcurve(
     target: str = Query(..., min_length=1, description="Host star, KIC, or KOI name"),
     period: float | None = Query(default=None, gt=0, description="Orbital period in days"),
     mission: Literal["auto", "TESS", "Kepler"] = Query(default="auto"),
+    ra: float | None = Query(default=None, ge=0.0, le=360.0, description="Right Ascension (deg)"),
+    dec: float | None = Query(default=None, ge=-90.0, le=90.0, description="Declination (deg)"),
 ) -> dict:
     koi_df = getattr(request.app.state, "koi_df", None)
     try:
@@ -30,6 +30,8 @@ async def fetch_target_lightcurve(
                 period=period,
                 mission=mission,
                 koi_df=koi_df,
+                ra=ra,
+                dec=dec,
             ),
             timeout=MAST_TIMEOUT_SECONDS,
         )

@@ -168,6 +168,7 @@ def test_get_lightcurve_processing_phase_fold_and_cache(
     )
 
     assert len(calls) == 1
+    assert calls[0][1] == {"mission": "TESS", "author": "SPOC", "exptime": 120}
     assert res["available"] is True
     assert res["cached"] is False
     assert res["metadata"]["mission"] == "TESS"
@@ -249,7 +250,13 @@ def test_lightcurve_api_endpoint(tmp_path: Path, monkeypatch) -> None:
 
     resp = client.get(
         "/api/lightcurve",
-        params={"target": "HAT-P-7", "period": 3.5, "mission": "TESS"},
+        params={
+            "target": "HAT-P-7",
+            "period": 3.5,
+            "mission": "TESS",
+            "ra": 292.247,
+            "dec": 47.9695,
+        },
     )
     assert resp.status_code == 200
     assert "NaN" not in resp.text
@@ -257,6 +264,7 @@ def test_lightcurve_api_endpoint(tmp_path: Path, monkeypatch) -> None:
     assert body["available"] is True
     assert body["metadata"]["phase_coverage_ratio"] == 1.0
     assert len(body["phase_binned"]) > 10
+    assert lc_service.MAST_TIMEOUT_SECONDS == 75.0
 
 
 def test_get_lightcurve_partial_orbit_coverage(
@@ -282,4 +290,91 @@ def test_get_lightcurve_partial_orbit_coverage(
     assert ratio is not None
     assert 0.08 < ratio < 0.09
     assert ratio < 0.35
+
+
+def test_kepler_prefers_long_cadence_and_coordinate_lookup(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    fake_lc = _make_synthetic_transit_lc()
+    fake_lc.mission = "Kepler"
+    fake_lc.author = "Kepler"
+    fake_lc.sector = None
+    fake_lc.quarter = 4
+    calls: list[tuple[str, dict]] = []
+
+    def fake_search(target: str, **kwargs):
+        calls.append((target, kwargs))
+        return _FakeSearchResult(fake_lc)
+
+    monkeypatch.setattr(lc_service.lk, "search_lightcurve", fake_search)
+
+    res = lc_service.get_lightcurve(
+        target="Kepler-7 b",
+        period=4.885,
+        mission="auto",
+        ra=288.5815,
+        dec=41.0898,
+        cache_dir=tmp_path,
+    )
+    assert res["available"] is True
+    assert res["target"] == "Kepler-7"
+    assert len(calls) == 1
+    assert calls[0][0] == "288.581500 41.089800"
+    assert calls[0][1] == {
+        "mission": "Kepler",
+        "author": "Kepler",
+        "exptime": "long",
+        "radius": 10,
+    }
+
+
+def test_coordinate_lookup_falls_back_to_target_name(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    fake_lc = _make_synthetic_transit_lc()
+    queried: list[tuple[str, dict]] = []
+
+    def fake_search(target: str, **kwargs):
+        queried.append((target, kwargs))
+        if "radius" in kwargs:
+            return _FakeSearchResult(None)
+        return _FakeSearchResult(fake_lc)
+
+    monkeypatch.setattr(lc_service.lk, "search_lightcurve", fake_search)
+
+    res = lc_service.get_lightcurve(
+        target="Kepler-7",
+        period=4.885,
+        mission="Kepler",
+        ra=288.5815,
+        dec=41.0898,
+        cache_dir=tmp_path,
+    )
+    assert res["available"] is True
+    assert any("radius" in kw for _, kw in queried)
+    assert queried[-1][0] == "Kepler-7"
+    assert queried[-1][1] == {
+        "mission": "Kepler",
+        "author": "Kepler",
+        "exptime": "long",
+    }
+
+
+def test_writable_cache_dir_fallback(tmp_path: Path, monkeypatch) -> None:
+    unwritable = tmp_path / "blocked"
+    fallback = tmp_path / "fallback_tmp"
+
+    orig_mkdir = Path.mkdir
+
+    def fake_mkdir(self: Path, *args, **kwargs):
+        if self == unwritable:
+            raise PermissionError("Read-only filesystem")
+        return orig_mkdir(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "mkdir", fake_mkdir)
+    chosen = lc_service._resolve_writable_cache_dir(unwritable, fallback_dir=fallback)
+    assert chosen == fallback
+    assert (fallback / "_fits").is_dir()
 

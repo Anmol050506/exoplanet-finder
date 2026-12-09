@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import json
+import logging
 import math
 import re
+import time
 from pathlib import Path
 from typing import Any, Literal
 
@@ -15,9 +17,14 @@ from app.utils import clean_float
 
 MissionChoice = Literal["auto", "TESS", "Kepler"]
 
+MAST_TIMEOUT_SECONDS = 75.0
+FALLBACK_LIGHTCURVE_CACHE_DIR = Path("/tmp/exoplanet_lightcurves")
+
 MAX_RAW_POINTS = 800
 MAX_FOLDED_POINTS = 800
 PHASE_BIN_COUNT = 120
+
+logger = logging.getLogger("exoplanet_finder.lightcurve")
 
 KOI_PATTERN = re.compile(r"^(?:K|KOI[- ]?)0*(\d+)(?:\.\d+)?$", re.IGNORECASE)
 PLANET_LETTER_SUFFIX = re.compile(r"\s+[b-z]$", re.IGNORECASE)
@@ -82,24 +89,55 @@ def resolve_target_queries(
 def _build_search_plan(
     mission: MissionChoice,
     is_kepler_native: bool,
-) -> list[tuple[str, str | None]]:
+) -> list[tuple[str, str | None, int | str | None]]:
+    """Build ordered (mission, author, exptime) search attempts favoring lightweight cadences."""
     if mission == "Kepler":
-        return [("Kepler", "Kepler"), ("Kepler", None)]
+        return [
+            ("Kepler", "Kepler", "long"),
+            ("Kepler", "Kepler", None),
+            ("Kepler", None, "long"),
+            ("Kepler", None, None),
+        ]
     if mission == "TESS":
-        return [("TESS", "SPOC"), ("TESS", "QLP"), ("TESS", None)]
+        return [
+            ("TESS", "SPOC", 120),
+            ("TESS", "SPOC", None),
+            ("TESS", "QLP", None),
+            ("TESS", None, None),
+        ]
     if is_kepler_native:
         return [
-            ("Kepler", "Kepler"),
-            ("TESS", "SPOC"),
-            ("TESS", "QLP"),
-            ("Kepler", None),
+            ("Kepler", "Kepler", "long"),
+            ("TESS", "SPOC", 120),
+            ("TESS", "QLP", None),
+            ("Kepler", "Kepler", None),
+            ("Kepler", None, None),
         ]
     return [
-        ("TESS", "SPOC"),
-        ("TESS", "QLP"),
-        ("Kepler", "Kepler"),
-        ("TESS", None),
+        ("TESS", "SPOC", 120),
+        ("TESS", "SPOC", None),
+        ("TESS", "QLP", None),
+        ("Kepler", "Kepler", "long"),
+        ("TESS", None, None),
     ]
+
+
+def _resolve_writable_cache_dir(
+    preferred_dir: Path,
+    fallback_dir: Path = FALLBACK_LIGHTCURVE_CACHE_DIR,
+) -> Path:
+    """Return a writable cache directory (with _fits subdir), falling back to /tmp."""
+    for candidate in (preferred_dir, fallback_dir):
+        try:
+            candidate.mkdir(parents=True, exist_ok=True)
+            (candidate / "_fits").mkdir(parents=True, exist_ok=True)
+            probe = candidate / ".write_probe"
+            probe.write_text("ok", encoding="utf-8")
+            probe.unlink(missing_ok=True)
+            return candidate
+        except OSError as exc:
+            logger.warning("Cache directory %s not writable (%s); trying fallback.", candidate, exc)
+    return preferred_dir
 
 
 def _to_float_array(arr: Any) -> np.ndarray:
@@ -313,30 +351,79 @@ def _compute_phase_folded(
 
 def _download_single_lightcurve(
     queries: list[str],
-    search_plan: list[tuple[str, str | None]],
+    search_plan: list[tuple[str, str | None, int | str | None]],
     fits_dir: Path,
+    ra: float | None = None,
+    dec: float | None = None,
 ) -> tuple[Any | None, str, str, str | None]:
     fits_dir.mkdir(parents=True, exist_ok=True)
+
+    search_targets: list[tuple[str, int | None, str]] = []
+    if ra is not None and dec is not None and 0.0 <= ra <= 360.0 and -90.0 <= dec <= 90.0:
+        search_targets.append((f"{ra:.6f} {dec:.6f}", 10, queries[0]))
     for query_target in queries:
-        for mission_name, author_name in search_plan:
+        search_targets.append((query_target, None, query_target))
+
+    total_search_s = 0.0
+    for search_target, search_radius, display_target in search_targets:
+        for mission_name, author_name, exptime in search_plan:
+            kwargs: dict[str, Any] = {"mission": mission_name}
+            if author_name is not None:
+                kwargs["author"] = author_name
+            if exptime is not None:
+                kwargs["exptime"] = exptime
+            if search_radius is not None:
+                kwargs["radius"] = search_radius
+
+            t_search = time.perf_counter()
             try:
-                kwargs: dict[str, Any] = {"mission": mission_name}
-                if author_name is not None:
-                    kwargs["author"] = author_name
-                sr = lk.search_lightcurve(query_target, **kwargs)
-            except Exception:
+                sr = lk.search_lightcurve(search_target, **kwargs)
+            except Exception as exc:
+                total_search_s += time.perf_counter() - t_search
+                logger.debug(
+                    "MAST search failed for target=%r (%s): %s",
+                    search_target,
+                    kwargs,
+                    exc,
+                )
                 continue
+            step_search_s = time.perf_counter() - t_search
+            total_search_s += step_search_s
 
             if sr is None or len(sr) == 0:
                 continue
 
-            for idx in range(min(3, len(sr))):
+            for idx in range(min(2, len(sr))):
+                t_dl = time.perf_counter()
                 try:
                     lc = sr[idx].download(download_dir=str(fits_dir))
-                except Exception:
+                except Exception as exc:
+                    logger.warning(
+                        "MAST download attempt %d failed for %r (%s): %s",
+                        idx,
+                        search_target,
+                        kwargs,
+                        exc,
+                    )
                     continue
+                dl_s = time.perf_counter() - t_dl
                 if lc is not None and len(lc) > 5:
-                    return lc, query_target, mission_name, author_name
+                    logger.info(
+                        "MAST light curve retrieved: target=%s query=%r mission=%s author=%s exptime=%s search=%.2fs download=%.2fs",
+                        display_target,
+                        search_target,
+                        mission_name,
+                        author_name,
+                        exptime,
+                        total_search_s,
+                        dl_s,
+                    )
+                    return lc, display_target, mission_name, author_name
+    logger.info(
+        "No MAST light curve found for target=%s after %.2fs search.",
+        queries[0],
+        total_search_s,
+    )
     return None, queries[-1], "Unknown", None
 
 
@@ -345,16 +432,23 @@ def get_lightcurve(
     period: float | None = None,
     mission: MissionChoice = "auto",
     koi_df: pd.DataFrame | None = None,
-    cache_dir: Path = LIGHTCURVE_CACHE_DIR,
+    cache_dir: Path | None = None,
+    ra: float | None = None,
+    dec: float | None = None,
 ) -> dict[str, Any]:
     """Fetch, clean, optionally phase-fold, and locally cache a NASA MAST light curve."""
+    t_start = time.perf_counter()
     clean_period = clean_float(period)
     if clean_period is not None and clean_period <= 0:
         clean_period = None
+    clean_ra = clean_float(ra)
+    clean_dec = clean_float(dec)
 
     queries, is_kepler_native = resolve_target_queries(target, koi_df=koi_df)
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    cache_path = cache_dir / _safe_cache_key(queries[0], mission, clean_period)
+    effective_cache_dir = _resolve_writable_cache_dir(
+        cache_dir if cache_dir is not None else LIGHTCURVE_CACHE_DIR
+    )
+    cache_path = effective_cache_dir / _safe_cache_key(queries[0], mission, clean_period)
 
     if cache_path.exists() and cache_path.stat().st_size > 0:
         try:
@@ -367,14 +461,23 @@ def get_lightcurve(
             )
             if not needs_coverage_field:
                 cached_payload["cached"] = True
+                logger.info(
+                    "Served cached light curve for %s in %.3fs.",
+                    queries[0],
+                    time.perf_counter() - t_start,
+                )
                 return cached_payload
         except (OSError, json.JSONDecodeError):
             pass
 
     search_plan = _build_search_plan(mission, is_kepler_native)
-    fits_dir = cache_dir / "_fits"
+    fits_dir = effective_cache_dir / "_fits"
     lc, resolved_target, fallback_mission, fallback_author = _download_single_lightcurve(
-        queries, search_plan, fits_dir
+        queries,
+        search_plan,
+        fits_dir,
+        ra=clean_ra,
+        dec=clean_dec,
     )
 
     if lc is None:
@@ -393,6 +496,7 @@ def get_lightcurve(
         _atomic_write_json(cache_path, payload)
         return payload
 
+    t_process = time.perf_counter()
     lc_clean = lc.remove_nans().normalize()
     time_arr = _to_float_array(lc_clean.time)
     flux_arr = _to_float_array(lc_clean.flux)
@@ -518,6 +622,13 @@ def get_lightcurve(
         "phase_binned": phase_binned,
     }
     _atomic_write_json(cache_path, payload)
+    logger.info(
+        "Processed light curve for %s (%d pts) in %.2fs (total %.2fs).",
+        resolved_target,
+        len(time_arr),
+        time.perf_counter() - t_process,
+        time.perf_counter() - t_start,
+    )
     return payload
 
 

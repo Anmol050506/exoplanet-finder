@@ -232,6 +232,8 @@ export const PlanetDetailDrawer: React.FC<PlanetDetailDrawerProps> = ({
             <LightCurveViewer
               target={planet.hostname ?? planet.pl_name}
               period={planet.pl_orbper}
+              ra={planet.ra}
+              dec={planet.dec}
               subtitle={`Target: ${planet.hostname ?? planet.pl_name}${
                 planet.pl_orbper ? ` · P = ${planet.pl_orbper.toFixed(3)} d` : ''
               }`}

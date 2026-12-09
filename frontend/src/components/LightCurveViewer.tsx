@@ -22,6 +22,8 @@ import type {
 interface LightCurveViewerProps {
   target: string | null;
   period?: number | null;
+  ra?: number | null;
+  dec?: number | null;
   subtitle?: string;
 }
 
@@ -72,6 +74,8 @@ function computeFluxDomain(values: number[]): [number, number] {
 export const LightCurveViewer: React.FC<LightCurveViewerProps> = ({
   target,
   period,
+  ra,
+  dec,
   subtitle,
 }) => {
   const [mission, setMission] = useState<LightCurveMission>('auto');
@@ -85,7 +89,7 @@ export const LightCurveViewer: React.FC<LightCurveViewerProps> = ({
     setError(null);
     setLoading(false);
     setViewMode(period && period > 0 ? 'folded' : 'raw');
-  }, [target, period]);
+  }, [target, period, ra, dec]);
 
   const loadLightCurve = async (missionOverride?: LightCurveMission) => {
     if (!target) return;
@@ -93,7 +97,7 @@ export const LightCurveViewer: React.FC<LightCurveViewerProps> = ({
     setLoading(true);
     setError(null);
     try {
-      const res = await fetchLightCurve(target, period, chosenMission);
+      const res = await fetchLightCurve(target, period, chosenMission, { ra, dec });
       setData(res);
       const coverage = res.metadata?.phase_coverage_ratio ?? null;
       const sufficientCoverage = coverage === null || coverage >= 0.35;
