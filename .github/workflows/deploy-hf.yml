@@ -29,14 +29,37 @@ jobs:
           cp backend/requirements.txt /tmp/hf-space/requirements.txt
 
           cat << 'EOF' > /tmp/hf-space/app.py
+          import os
           import sys
           from pathlib import Path
+
+          import gradio as gr
+          import spaces
           import uvicorn
 
           sys.path.insert(0, str(Path(__file__).resolve().parent / "backend"))
           from app.main import app
 
+          os.environ["GRADIO_SERVER_PORT"] = "7861"
+
+
+          @spaces.GPU(duration=1)
+          def _zerogpu_ready() -> str:
+              return "ready"
+
+
+          with gr.Blocks() as demo:
+              _btn = gr.Button("Ready")
+              _out = gr.Textbox()
+              _btn.click(fn=_zerogpu_ready, outputs=_out)
+
           if __name__ == "__main__":
+              demo.launch(
+                  server_name="127.0.0.1",
+                  server_port=7861,
+                  prevent_thread_lock=True,
+                  quiet=True,
+              )
               uvicorn.run(app, host="0.0.0.0", port=7860)
           EOF
 
