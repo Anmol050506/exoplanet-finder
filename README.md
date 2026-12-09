@@ -1,14 +1,21 @@
 # Exoplanet Finder
 
-![CI](https://img.shields.io/badge/CI-GitHub%20Actions-2088FF?logo=githubactions&logoColor=white)
+[![CI](https://github.com/Anmol050506/exoplanet-finder/actions/workflows/ci.yml/badge.svg)](https://github.com/Anmol050506/exoplanet-finder/actions/workflows/ci.yml)
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-Open%20App-FFD21E?logo=huggingface&logoColor=black)](https://chaudharyanmol555-exoplanet-finder.hf.space)
 ![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688?logo=fastapi&logoColor=white)
 ![React](https://img.shields.io/badge/React-18%20%2B%20TypeScript-61DAFB?logo=react&logoColor=black)
 ![License](https://img.shields.io/badge/License-MIT-emerald)
 
+> **Live Demo (Full-Screen App):** [chaudharyanmol555-exoplanet-finder.hf.space](https://chaudharyanmol555-exoplanet-finder.hf.space)  
+> **Hugging Face Space:** [huggingface.co/spaces/chaudharyanmol555/exoplanet-finder](https://huggingface.co/spaces/chaudharyanmol555/exoplanet-finder) · **GitHub Repo:** [github.com/Anmol050506/exoplanet-finder](https://github.com/Anmol050506/exoplanet-finder)
+
 A full-stack astronomical telemetry explorer, machine-learning transit candidate classifier, and archival photometry inspector powered by live open-source **NASA Exoplanet Archive TAP** and **MAST TESS/Kepler** data (zero paid APIs or API keys required).
 
-> **Live Demo:** _Coming soon — deployable directly via the root `Dockerfile` (Hugging Face Spaces / Render) or split Vercel + FastAPI hosting._
+### Verified Production Benchmarks
+- **Confirmed Exoplanets Synced (`pscomppars`):** **6,476** worlds (including **286** estimated Habitable Zone worlds and **42** Earth-sized HZ targets)
+- **Kepler Objects of Interest (`cumulative`):** **9,564** records
+- **KOI Classifier (`HistGradientBoostingClassifier` + `SimpleImputer` on 9 physical transit/stellar features):** **0.9775 ROC-AUC** and **93.08% test accuracy**
 
 ---
 
@@ -30,8 +37,6 @@ A full-stack astronomical telemetry explorer, machine-learning transit candidate
 ---
 
 ## Screenshots
-
-> Place exported screenshots under `docs/screenshots/` to populate the gallery below:
 
 | Exoplanet Explorer & HZ Scatter | Kepler-7 b Phase-Folded Transit | ML KOI Candidate Classifier |
 | :---: | :---: | :---: |
