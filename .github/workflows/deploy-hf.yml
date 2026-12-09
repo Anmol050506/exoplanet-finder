@@ -30,6 +30,7 @@ jobs:
 
           cat << 'EOF' > /tmp/hf-space/app.py
           import os
+          import socket
           import sys
           from pathlib import Path
 
@@ -40,7 +41,11 @@ jobs:
           sys.path.insert(0, str(Path(__file__).resolve().parent / "backend"))
           from app.main import app
 
-          os.environ["GRADIO_SERVER_PORT"] = "7861"
+
+          def _find_free_port() -> int:
+              with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+                  s.bind(("127.0.0.1", 0))
+                  return s.getsockname()[1]
 
 
           @spaces.GPU(duration=1)
@@ -54,9 +59,11 @@ jobs:
               _btn.click(fn=_zerogpu_ready, outputs=_out)
 
           if __name__ == "__main__":
+              gradio_port = _find_free_port()
+              os.environ["GRADIO_SERVER_PORT"] = str(gradio_port)
               demo.launch(
                   server_name="127.0.0.1",
-                  server_port=7861,
+                  server_port=gradio_port,
                   prevent_thread_lock=True,
                   quiet=True,
               )
